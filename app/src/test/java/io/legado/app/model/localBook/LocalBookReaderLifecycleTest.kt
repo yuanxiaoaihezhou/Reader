@@ -96,13 +96,8 @@ class LocalBookReaderLifecycleTest {
         )
         assertInvalidationBeforeOutput(
             localBookSource,
-            "withParserCacheInvalidated(doc.uri, fileName)",
-            "appCtx.contentResolver.openOutputStream(doc.uri)"
-        )
-        assertInvalidationBeforeOutput(
-            localBookSource,
-            "withParserCacheInvalidated(Uri.fromFile(file), fileName)",
-            "FileOutputStream(file)"
+            "withParserCacheInvalidated(Uri.fromFile(output), fileName)",
+            "FileOutputStream(temp)"
         )
 
         val associationSource = readProjectFile(

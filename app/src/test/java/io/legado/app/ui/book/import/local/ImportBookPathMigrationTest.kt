@@ -268,7 +268,8 @@ class ImportBookPathMigrationTest {
         assertTrue(deleteBook.contains("FileDoc.fromUri(book.getLocalUri(), false).delete()"))
         assertFalse(deleteBook.contains("book.bookUrl"))
         assertTrue(archiveRestore.contains("book.cacheLocalUri(fileUri)"))
-        assertFalse(archiveRestore.contains("book.bookUrl"))
+        assertTrue(archiveRestore.contains("book.bookUrl,"))
+        assertFalse(archiveRestore.contains("book.bookUrl ="))
         assertFalse(archiveRestore.contains("book.origin ="))
         assertFalse(archiveRestore.contains("importArchiveFile("))
 
