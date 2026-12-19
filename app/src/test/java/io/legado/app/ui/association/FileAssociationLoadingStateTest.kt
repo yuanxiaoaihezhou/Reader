@@ -26,15 +26,9 @@ class FileAssociationLoadingStateTest {
     }
 
     @Test
-    fun `folder selection does not leave loading visible`() {
-        val folderSelection = source.substringAfter("private fun chooseBookDirectory()")
-
-        assertFalse(folderSelection.contains("binding.rotateLoading.visible()"))
-        assertTrue(folderSelection.contains("binding.rotateLoading.gone()"))
-        assertTrue(
-            folderSelection.indexOf("binding.rotateLoading.gone()") <
-                    folderSelection.indexOf("localBookTreeSelect.launch")
-        )
+    fun `local imports do not request an external destination`() {
+        assertFalse(source.contains("chooseBookDirectory"))
+        assertFalse(source.contains("localBookTreeSelect"))
     }
 
     @Test
@@ -42,7 +36,7 @@ class FileAssociationLoadingStateTest {
         val observer = source.substringAfter("viewModel.importingLocalBooks.observe(this)")
             .substringBefore("viewModel.importedLocalBooks.observe(this)")
         val copy = readProjectFile("src/main/java/io/legado/app/ui/association/FileAssociationViewModel.kt")
-            .substringAfter("fun importLocalBooks(directory: Uri)")
+            .substringAfter("fun importLocalBooks()")
             .substringBefore("private fun reportSharedImportError")
         assertTrue(observer.contains("if (importing) binding.rotateLoading.visible() else binding.rotateLoading.gone()"))
         assertTrue(copy.contains("importingLocalBooks.value = true"))

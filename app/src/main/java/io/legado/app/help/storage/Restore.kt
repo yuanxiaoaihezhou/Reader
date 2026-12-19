@@ -625,6 +625,9 @@ object Restore {
         coverRestoreResult.getOrThrow()
         restoreBackupMediaDirectory(File(path), appCtx.externalFiles, readRecordCoverDirectory).getOrThrow()
         backgroundRestoreResult?.getOrThrow()
+        if (!BackupConfig.ignoreLocalBook) {
+            restoreBackupMediaDirectory(File(path), appCtx.filesDir, "books").getOrThrow()
+        }
         if (!restoredAutoTasks.isNullOrEmpty()) {
             appDb.autoTaskRuleDao.upsert(*restoredAutoTasks.toTypedArray())
         }

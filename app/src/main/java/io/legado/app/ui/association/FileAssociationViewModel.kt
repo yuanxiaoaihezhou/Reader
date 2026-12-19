@@ -11,6 +11,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.AppPattern.bookFileRegex
 import io.legado.app.constant.AppPattern.jsFileRegex
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.HighlightRuleFile
 import io.legado.app.model.localBook.LocalBook
@@ -29,19 +30,12 @@ import kotlinx.coroutines.withContext
 
 class FileAssociationViewModel(application: Application, private val savedState: SavedStateHandle) : BaseAssociationViewModel(application) {
     val localBookBatch = MutableLiveData<List<ImportBook>>()
-    val localBookDestination = MutableLiveData(false)
     val importingLocalBooks = MutableLiveData(false)
     val importedLocalBooks = MutableLiveData(false)
     val mixedLocalTypes = MutableLiveData(false)
     val selectedLocalBooks = linkedSetOf<Uri>()
     var pendingLocalBooks: List<ImportBook> = emptyList()
     private var openSingleLocalBook = false
-    var importAfterDirectorySelection: Boolean
-        get() = savedState["importAfterDirectorySelection"] ?: true
-        private set(value) { savedState["importAfterDirectorySelection"] = value }
-    var choosingLocalBookDirectory: Boolean
-        get() = savedState["choosingLocalBookDirectory"] ?: false
-        set(value) { savedState["choosingLocalBookDirectory"] = value }
     private var stagingDirectory: File? = null
     val onLineImportLive = MutableLiveData<Uri>()
     val openBookLiveData = MutableLiveData<Book>()
@@ -65,7 +59,6 @@ class FileAssociationViewModel(application: Application, private val savedState:
                 if (!openSingleLocalBook || savedState.get<Boolean>("localBookPreview") == true) {
                     localBookBatch.value = items
                 }
-                if (savedState.get<Boolean>("localBookDestination") == true) localBookDestination.value = true
                 initialIntentDispatched = true
             }.onFailure { AppLog.put("恢复分享书籍预览失败", it) }
         }
@@ -243,7 +236,7 @@ class FileAssociationViewModel(application: Application, private val savedState:
             openSingleLocalBook = openSingle
             updateLocalSelection(items.map { it.file.uri })
             pendingLocalBooks = items
-            if (openSingle) requestLocalBookDirectory(true)
+            if (openSingle) importLocalBooks()
             else localBookBatch.value = items
         }
     }
@@ -255,32 +248,11 @@ class FileAssociationViewModel(application: Application, private val savedState:
     }
 
     fun confirmLocalBooks() {
-        if (importingLocalBooks.value == true || localBookDestination.value == true) return
+        if (importingLocalBooks.value == true) return
         pendingLocalBooks = localBookBatch.value.orEmpty().filter { it.file.uri in selectedLocalBooks }
         if (pendingLocalBooks.isNotEmpty()) {
-            requestLocalBookDirectory(true)
+            importLocalBooks()
         }
-    }
-
-    fun requestLocalBookDirectory(importAfter: Boolean) {
-        importAfterDirectorySelection = importAfter
-        savedState["localBookDestination"] = true
-        localBookDestination.value = true
-    }
-
-    fun selectLocalBookDirectory(directory: Uri?) {
-        choosingLocalBookDirectory = false
-        savedState["localBookDestination"] = false
-        localBookDestination.value = false
-        if (directory == null) {
-            // ACTION_VIEW initially skips confirmation; cancellation gives it a preview to retry.
-            if (localBookBatch.value == null && pendingLocalBooks.isNotEmpty()) {
-                savedState["localBookPreview"] = true
-                localBookBatch.value = pendingLocalBooks
-            }
-            return
-        }
-        if (importAfterDirectorySelection) importLocalBooks(directory)
     }
 
     fun importBook(uri: Uri) {
@@ -288,28 +260,12 @@ class FileAssociationViewModel(application: Application, private val savedState:
             .onError { errorLive.value = it.localizedMessage }
     }
 
-    fun importLocalBooks(directory: Uri) {
+    fun importLocalBooks() {
         if (importingLocalBooks.value == true || importedLocalBooks.value == true) return
-        localBookDestination.value = false
-        savedState["localBookDestination"] = false
         importingLocalBooks.value = true
         execute {
-            val copies = linkedMapOf<Uri, Book>()
-            pendingLocalBooks.forEach { item ->
-                kotlin.runCatching {
-                    val uri = copySharedLocalBook(item.file, directory)
-                    val preview = checkNotNull(item.preview)
-                        .copy(bookUrl = FileDoc.fromUri(uri, false).toString())
-                    item.preview.coverUrl?.let { coverPath ->
-                        val cover = File(coverPath)
-                        if (coverPath == LocalBook.getCoverPath(item.preview) && cover.isFile) {
-                            val destination = File(LocalBook.getCoverPath(preview))
-                            cover.copyTo(destination, overwrite = true)
-                            preview.coverUrl = destination.path
-                        }
-                    }
-                    copies[uri] = preview
-                }.onFailure { AppLog.put("复制分享书籍失败\n${it.localizedMessage}", it) }
+            val copies = pendingLocalBooks.associate { item ->
+                item.file.uri to checkNotNull(item.preview)
             }
             val (_, books) = LocalBook.importFiles(copies.keys.toList(), copies)
             books
@@ -335,7 +291,11 @@ class FileAssociationViewModel(application: Application, private val savedState:
         (localBookBatch.value.orEmpty() + pendingLocalBooks).distinctBy { it.file.uri }.forEach {
             LocalBook.withParserCacheInvalidated(it.file.uri, it.file.name) { }
             it.preview?.let { preview ->
-                if (preview.coverUrl == LocalBook.getCoverPath(preview)) File(preview.coverUrl!!).delete()
+                if (preview.coverUrl == LocalBook.getCoverPath(preview) &&
+                    !appDb.bookDao.has(preview.bookUrl)
+                ) {
+                    File(preview.coverUrl!!).delete()
+                }
             }
         }
         stagingDirectory?.deleteRecursively()

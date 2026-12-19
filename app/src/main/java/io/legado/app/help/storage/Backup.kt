@@ -11,6 +11,8 @@ import io.legado.app.data.appDb
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.DirectLinkUpload
+import io.legado.app.help.book.getLocalUri
+import io.legado.app.help.book.isLocal
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
@@ -18,9 +20,12 @@ import io.legado.app.help.config.ReplacePreviewConfig
 import io.legado.app.help.config.ThemeConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.BookCover
+import io.legado.app.model.localBook.LocalBook
 import io.legado.app.utils.FileUtils
+import io.legado.app.utils.FileDoc
 import io.legado.app.utils.GSON
 import io.legado.app.utils.LogUtils
+import io.legado.app.utils.exists
 import io.legado.app.utils.compress.ZipUtils
 import io.legado.app.utils.createFolderIfNotExist
 import io.legado.app.utils.defaultSharedPreferences
@@ -262,6 +267,14 @@ object Backup {
         val (books, memos) = appDb.runInTransaction(Callable {
             appDb.bookDao.all to appDb.bookMemoDao.all()
         })
+        if (BackupConfig.bookshelfContentKey in enabledContentKeys) {
+            books.filter { it.isLocal }.forEach { book ->
+                val uri = book.getLocalUri()
+                if (FileDoc.fromUri(uri, false).exists()) {
+                    LocalBook.copyBookToManagedStorage(book.bookUrl, book.originName, uri)
+                }
+            }
+        }
         writeListToJson(
             books.map { book ->
                 book.copy(
@@ -423,6 +436,8 @@ object Backup {
                 backupPersistedCovers,
                 backupOtherCovers,
                 backupBackgrounds,
+                localBooksRoot = File(appCtx.filesDir, "books"),
+                includeLocalBooks = BackupConfig.bookshelfContentKey in enabledContentKeys,
             ).map { it.absolutePath }
         )
         FileUtils.delete(workingZipFile.absolutePath)

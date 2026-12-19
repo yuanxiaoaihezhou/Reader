@@ -53,7 +53,7 @@ class BookInfoTocEntryTest {
         )
         val callback = activity
             .substringAfter("private val tocActivityResult")
-            .substringBefore("private val localBookTreeSelect")
+            .substringBefore("private val readBookResult")
         val readFlow = activity
             .substringAfter("private fun readFromChapter(")
             .substringBefore("private fun showWebFileDownloadAlert")

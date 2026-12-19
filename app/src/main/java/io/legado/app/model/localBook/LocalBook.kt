@@ -2,7 +2,6 @@ package io.legado.app.model.localBook
 
 import android.net.Uri
 import android.util.Base64
-import androidx.documentfile.provider.DocumentFile
 import com.script.ScriptBindings
 import com.script.rhino.RhinoScriptEngine
 import io.legado.app.R
@@ -14,7 +13,6 @@ import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.exception.EmptyFileException
-import io.legado.app.exception.NoBooksDirException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.exception.TocEmptyException
 import io.legado.app.help.AppWebDav
@@ -52,6 +50,7 @@ import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.inputStream
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isContentScheme
+import io.legado.app.utils.isSameOrDescendantOf
 import io.legado.app.utils.isDataUrl
 import io.legado.app.utils.printOnDebug
 import kotlinx.coroutines.runBlocking
@@ -65,6 +64,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.concurrent.CancellationException
 import java.util.regex.Pattern
+import java.util.UUID
 import androidx.core.net.toUri
 import kotlinx.coroutines.currentCoroutineContext
 
@@ -91,7 +91,7 @@ internal fun findExactRemoteBook(
 internal fun resolveLocalBookOutputFile(root: File, relativePath: String): File {
     val canonicalRoot = root.canonicalFile
     val outputFile = File(canonicalRoot, relativePath).canonicalFile
-    if (!outputFile.toPath().startsWith(canonicalRoot.toPath())) {
+    if (!outputFile.isSameOrDescendantOf(canonicalRoot)) {
         throw SecurityException("书籍文件只能保存到指定路径")
     }
     return outputFile
@@ -105,6 +105,12 @@ internal fun prepareLocalBookOutputFile(root: File, relativePath: String): File 
     }
     outputFile = resolveLocalBookOutputFile(root, relativePath)
     return outputFile
+}
+
+internal fun managedLocalBookFile(root: File, bookUrl: String, fileName: String): File {
+    val safeName = File(fileName.replace('\\', '/')).name
+    require(safeName.isNotBlank() && safeName != "." && safeName != "..")
+    return prepareLocalBookOutputFile(root, "${MD5Utils.md5Encode16(bookUrl)}/$safeName")
 }
 
 /**
@@ -283,18 +289,18 @@ object LocalBook {
      * 导入本地文件
      */
     fun importFile(uri: Uri, preview: Book? = null): Book {
-        val bookUrl: String
-        //updateTime变量不要修改,否则会导致读取不到缓存
-        val (fileName, _, _, updateTime, _) = FileDoc.fromUri(uri, false).apply {
-            if (size == 0L) throw EmptyFileException("Unexpected empty File")
-
-            bookUrl = toString()
-        }
+        val sourceDoc = FileDoc.fromUri(uri, false)
+        if (sourceDoc.size == 0L) throw EmptyFileException("Unexpected empty File")
+        val bookUrl = sourceDoc.toString()
+        val fileName = sourceDoc.name
+        val updateTime = sourceDoc.lastModified
+        val localUri = copyBookToManagedStorage(bookUrl, fileName, uri)
         var book = appDb.bookDao.getBook(bookUrl)
         if (book == null) {
             book = preview?.copy(bookUrl = bookUrl, originName = fileName,
                 latestChapterTime = updateTime, order = appDb.bookDao.minOrder - 1)
                 ?: previewImportFile(uri)
+            book.cacheLocalUri(localUri)
             val name = book.name
             var suffix = 2
             while (appDb.bookDao.insertIgnore(book) == -1L) {
@@ -304,6 +310,8 @@ object LocalBook {
                 book.name = "$name (${suffix++})"
             }
         } else {
+            book.removeLocalUriCache()
+            book.cacheLocalUri(localUri)
             withParserCacheInvalidated(book) {
                 deleteBook(book, false)
                 upBookInfo(book)
@@ -391,7 +399,13 @@ object LocalBook {
         onBookImported: (Book) -> Unit = {},
         filter: ((String) -> Boolean)? = null
     ): List<Book> {
-        val archiveFileDoc = FileDoc.fromUri(archiveFileUri, false)
+        val sourceArchiveFileDoc = FileDoc.fromUri(archiveFileUri, false)
+        val managedArchiveUri = copyBookToManagedStorage(
+            sourceArchiveFileDoc.toString(),
+            sourceArchiveFileDoc.name,
+            archiveFileUri,
+        )
+        val archiveFileDoc = FileDoc.fromUri(managedArchiveUri, false)
         val files = ArchiveUtils.deCompress(archiveFileDoc, filter = filter)
         if (files.isEmpty()) {
             throw NoStackTraceException(appCtx.getString(R.string.unsupport_archivefile_entry))
@@ -400,7 +414,7 @@ object LocalBook {
             saveBookFile(FileInputStream(it), saveFileName ?: it.name).let { uri ->
                 importFile(uri).apply {
                     //附加压缩包名称 以便解压文件被删后再解压
-                    origin = "${BookType.localTag}::${archiveFileDoc.name}"
+                    origin = "${BookType.localTag}::$managedArchiveUri"
                     addType(BookType.archive)
                     save()
                 }.also(onBookImported)
@@ -457,12 +471,7 @@ object LocalBook {
     /**
      * 导入完成后自动把书籍文件补传到 WebDAV 的 books 目录。
      *
-     * 官方只提供「书详情 → ⁝ → 上传 WebDav」这个**手动**入口，而「备份」只打包
-     * bookshelf.json 等 16 个 json/xml 元数据、**完全不含书文件本身**。
-     * 结果是 A 机新加的书，B 机通过备份同步后只有书架条目没有文件，
-     * 打开时只能提示「选择文件」。
-     *
-     * 这里在本地导入成功后自动补传一次。约束：
+     * 这里在本地导入成功后自动补传一次，作为独立于备份包的 WebDAV 书籍文件同步。约束：
      * - 受「导入后自动上传本地书」开关控制（AppConfig.webDavBookAutoUpload），**默认关闭**
      * - 未配置 WebDAV 时直接跳过（defaultBookWebDav 为 null）
      * - 只处理本地书（isLocal 对 localTag 与 webDavTag 都返回 true，
@@ -547,8 +556,6 @@ object LocalBook {
         fileName: String,
         source: BaseSource? = null,
     ): Uri {
-        AppConfig.defaultBookTreeUri
-            ?: throw NoBooksDirException()
         val inputStream = when {
             str.isAbsUrl() -> AnalyzeUrl(
                 str, source = source, callTimeout = 0,
@@ -570,45 +577,51 @@ object LocalBook {
     @Throws(SecurityException::class)
     fun saveBookFile(
         inputStream: InputStream,
-        fileName: String
+        fileName: String,
+        bookUrl: String? = null,
     ): Uri {
         inputStream.use {
-            val defaultBookTreeUri = AppConfig.defaultBookTreeUri
-            if (defaultBookTreeUri.isNullOrBlank()) throw NoBooksDirException()
-            val treeUri = defaultBookTreeUri.toUri()
-            return if (treeUri.isContentScheme()) {
-                val treeDoc = DocumentFile.fromTreeUri(appCtx, treeUri)
-                var doc = treeDoc!!.findFile(fileName)
-                if (doc == null) {
-                    doc = treeDoc.createFile(
-                        FileUtils.getMimeType(fileName),
-                        fileName
-                    )
-                        ?: throw SecurityException("请重新设置书籍保存位置\nPermission Denial")
-                }
-                withParserCacheInvalidated(doc.uri, fileName) {
-                    appCtx.contentResolver.openOutputStream(doc.uri)!!.use { oStream ->
-                        it.copyTo(oStream)
-                    }
-                }
-                doc.uri
+            val root = File(appCtx.filesDir, "books")
+            val output = if (bookUrl.isNullOrBlank()) {
+                prepareLocalBookOutputFile(root, fileName)
             } else {
-                try {
-                    val treeFile = File(treeUri.path!!)
-                    val file = prepareLocalBookOutputFile(treeFile, fileName)
-                    withParserCacheInvalidated(Uri.fromFile(file), fileName) {
-                        FileOutputStream(file).use { oStream ->
-                            it.copyTo(oStream)
-                        }
-                    }
-                    Uri.fromFile(file)
-                } catch (e: FileNotFoundException) {
-                    throw SecurityException("请重新设置书籍保存位置\nPermission Denial\n$e").apply {
-                        addSuppressed(e)
-                    }
-                }
+                managedLocalBookFile(root, bookUrl, fileName)
             }
+            val temp = File(output.parentFile, ".${output.name}.${UUID.randomUUID()}.tmp")
+            val previous = File(output.parentFile, ".${output.name}.${UUID.randomUUID()}.previous")
+            try {
+                withParserCacheInvalidated(Uri.fromFile(output), fileName) {
+                    FileOutputStream(temp).use { stream -> it.copyTo(stream) }
+                    if (output.exists() && !output.renameTo(previous)) {
+                        throw NoStackTraceException("无法替换书籍文件: ${output.name}")
+                    }
+                    if (!temp.renameTo(output)) {
+                        if (previous.exists()) previous.renameTo(output)
+                        throw NoStackTraceException("无法保存书籍文件: ${output.name}")
+                    }
+                    previous.delete()
+                }
+            } finally {
+                temp.delete()
+                if (!output.exists() && previous.exists()) previous.renameTo(output)
+            }
+            return Uri.fromFile(output)
         }
+    }
+
+    internal fun getManagedBookUri(bookUrl: String, fileName: String): Uri? {
+        val file = managedLocalBookFile(File(appCtx.filesDir, "books"), bookUrl, fileName)
+        return Uri.fromFile(file).takeIf { file.isFile }
+    }
+
+    internal fun copyBookToManagedStorage(bookUrl: String, fileName: String, uri: Uri): Uri {
+        val target = managedLocalBookFile(File(appCtx.filesDir, "books"), bookUrl, fileName)
+        val source = uri.path?.takeIf { uri.scheme == "file" }?.let(::File)?.canonicalFile
+        if (source == target.canonicalFile) return Uri.fromFile(target)
+        val lastModified = FileDoc.fromUri(uri, false).lastModified
+        val managedUri = saveBookFile(uri.inputStream(appCtx).getOrThrow(), fileName, bookUrl)
+        if (lastModified > 0L) managedUri.path?.let(::File)?.setLastModified(lastModified)
+        return managedUri
     }
 
     fun isOnBookShelf(
@@ -624,7 +637,11 @@ object LocalBook {
             filter = { it.contains(book.originName) }
         ).firstOrNull()
             ?: throw NoStackTraceException(appCtx.getString(R.string.unsupport_archivefile_entry))
-        val fileUri = saveBookFile(FileInputStream(extractedFile), book.originName)
+        val fileUri = saveBookFile(
+            FileInputStream(extractedFile),
+            book.originName,
+            book.bookUrl,
+        )
         withParserCacheInvalidated(book) {
             book.cacheLocalUri(fileUri)
         }
@@ -650,8 +667,6 @@ object LocalBook {
             AppWebDav.defaultBookWebDav ?: return false
         } else null
         try {
-            AppConfig.defaultBookTreeUri
-                ?: throw NoBooksDirException()
             val webdav = webDavUrl?.let { url ->
                 // 兼容旧版链接
                 kotlin.runCatching {
@@ -676,10 +691,14 @@ object LocalBook {
             }
             inputStream.use {
                 if (localBook.isArchive) {
-                    val archiveUri = saveBookFile(it, localBook.archiveName)
+                    val archiveUri = saveBookFile(
+                        it,
+                        localBook.archiveName,
+                        localBook.origin.substringAfter("::"),
+                    )
                     restoreArchiveBookFile(localBook, archiveUri)
                 } else {
-                    val fileUri = saveBookFile(it, localBook.originName)
+                    val fileUri = saveBookFile(it, localBook.originName, localBook.bookUrl)
                     withParserCacheInvalidated(localBook) {
                         localBook.cacheLocalUri(fileUri)
                     }

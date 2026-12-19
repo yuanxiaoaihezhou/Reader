@@ -18,7 +18,6 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.replaceBookAfterSourceChange
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
-import io.legado.app.exception.NoBooksDirException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
@@ -415,14 +414,9 @@ class BookInfoViewModel(application: Application) : BaseViewModel(application) {
             @Suppress("unchecked_cast")
             success?.invoke(it as T)
         }.onError {
-            when (it) {
-                is NoBooksDirException -> actionLive.postValue("selectBooksDir")
-                else -> {
-                    AppLog.put("ImportWebFileError\n${it.localizedMessage}", it)
-                    context.toastOnUi("ImportWebFileError\n${it.localizedMessage}")
-                    webFiles.remove(webFile)
-                }
-            }
+            AppLog.put("ImportWebFileError\n${it.localizedMessage}", it)
+            context.toastOnUi("ImportWebFileError\n${it.localizedMessage}")
+            webFiles.remove(webFile)
         }.onFinally {
             waitDialogData.postValue(false)
         }

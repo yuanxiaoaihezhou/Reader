@@ -947,8 +947,8 @@
     <string name="open_sys_dir_picker_error">Lỗi khi mở bộ chọn thư mục hệ thống, tự động mở bộ chọn thư mục ứng dụng</string>
     <string name="open_sys_doc_picker_error">Lỗi khi mở bộ chọn tệp hệ thống, tự động mở bộ chọn tệp ứng dụng</string>
     <string name="expand_text_menu">Mở rộng menu chọn văn bản</string>
-    <string name="book_tree_uri_t">Vị trí lưu sách</string>
-    <string name="book_tree_uri_s">Vị trí lưu sách được mở từ các ứng dụng khác</string>
+    <string name="book_tree_uri_t">旧版书籍目录</string>
+    <string name="book_tree_uri_s">用于查找旧版书籍；打开时会复制到应用私有目录。</string>
     <string name="select_book_folder">Chọn thư mục lưu sách</string>
     <string name="user_agent">User agent</string>
     <string name="bg_alpha">Độ trong suốt của nền</string>

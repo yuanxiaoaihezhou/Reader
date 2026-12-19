@@ -1216,8 +1216,8 @@
     <string name="open_sys_dir_picker_error">Error opening system folder selector, automatically open application folder selector</string>
     <string name="open_sys_doc_picker_error">Error opening system file selector, automatically open application file selector</string>
     <string name="expand_text_menu">Expand text selection menu</string>
-    <string name="book_tree_uri_t">Book Save Location</string>
-    <string name="book_tree_uri_s">Save location for books opened from other apps</string>
+    <string name="book_tree_uri_t">Legacy Book Folder</string>
+    <string name="book_tree_uri_s">Used to find older books; they are copied to the app’s private folder when opened.</string>
     <string name="select_book_folder">Select the folder where the books are saved</string>
     <string name="user_agent">User agent</string>
     <string name="bg_alpha">Background alpha</string>

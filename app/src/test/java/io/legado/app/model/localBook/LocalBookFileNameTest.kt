@@ -2,7 +2,9 @@ package io.legado.app.model.localBook
 
 import io.legado.app.api.controller.requireSafeUploadedBookFileName
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNoException
 import org.junit.Test
 import java.io.File
@@ -84,6 +86,22 @@ class LocalBookFileNameTest {
             resolveLocalBookOutputFile(booksDir, "linked.epub")
         }
     }
+
+    @Test
+    fun `managed book files are isolated by book identity and remain inside private root`() =
+        withTempDirectory { root ->
+            val booksDir = root.resolve("books")
+            val first = managedLocalBookFile(booksDir, "source-one", "../book.epub")
+            val second = managedLocalBookFile(booksDir, "source-two", "book.epub")
+
+            assertEquals("book.epub", first.name)
+            assertTrue(first.path.startsWith(booksDir.canonicalPath))
+            assertTrue(second.path.startsWith(booksDir.canonicalPath))
+            assertNotEquals(first, second)
+            assertThrows(IllegalArgumentException::class.java) {
+                managedLocalBookFile(booksDir, "source", "")
+            }
+        }
 
     private fun withTempDirectory(block: (File) -> Unit) {
         val root = Files.createTempDirectory("local-book-file-test").toFile()

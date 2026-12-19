@@ -3,7 +3,7 @@ package io.legado.app.help.storage
 import io.legado.app.help.book.isLegacyPersistedCoverPath
 import java.io.File
 
-internal val backupMediaDirectoryNames = listOf("covers", "bg", readRecordCoverDirectory)
+internal val backupMediaDirectoryNames = listOf("covers", "bg", readRecordCoverDirectory, "books")
 
 internal fun requiredRestoreMediaBytes(
     backupRoot: File,
@@ -42,6 +42,8 @@ internal fun prepareBackupMediaDirectories(
     includePersistedCovers: Boolean = true,
     includeOtherCovers: Boolean = true,
     includeBackgrounds: Boolean = true,
+    localBooksRoot: File? = null,
+    includeLocalBooks: Boolean = false,
 ): List<File> {
     val directories = arrayListOf<File>()
     val coverRoot = File(externalFilesRoot, "covers").canonicalFile
@@ -82,6 +84,16 @@ internal fun prepareBackupMediaDirectories(
                 source.copyTo(target, overwrite = true)
             }
         stagedBackgroundRoot.takeIf { it.hasFiles() }?.let(directories::add)
+    }
+    val stagedBooksRoot = File(backupRoot, "books")
+    stagedBooksRoot.deleteRecursively()
+    if (includeLocalBooks) {
+        localBooksRoot?.takeIf { it.hasFiles() }?.let { source ->
+            check(source.copyRecursively(stagedBooksRoot, overwrite = true)) {
+                "Unable to stage local books"
+            }
+            stagedBooksRoot.takeIf { it.hasFiles() }?.let(directories::add)
+        }
     }
     return directories
 }

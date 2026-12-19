@@ -96,26 +96,9 @@ class LocalBookReaderLifecycleTest {
         )
         assertInvalidationBeforeOutput(
             localBookSource,
-            "withParserCacheInvalidated(doc.uri, fileName)",
-            "appCtx.contentResolver.openOutputStream(doc.uri)"
+            "withParserCacheInvalidated(Uri.fromFile(output), fileName)",
+            "FileOutputStream(temp)"
         )
-        assertInvalidationBeforeOutput(
-            localBookSource,
-            "withParserCacheInvalidated(Uri.fromFile(file), fileName)",
-            "FileOutputStream(file)"
-        )
-
-        val associationSource = readProjectFile(
-            "src/main/java/io/legado/app/ui/association/SharedLocalBookImport.kt"
-        )
-        // Sharing now creates a new destination; it must never overwrite a cached book.
-        assertTrue(associationSource.contains("tree.findFile(candidate(suffix)) != null"))
-        assertTrue(associationSource.contains("appDb.bookDao.getBookByFileName(candidate(suffix)) != null"))
-        assertTrue(associationSource.indexOf("tree.createFile(") <
-            associationSource.indexOf("contentResolver.openOutputStream(copy.uri)"))
-        assertTrue(associationSource.contains("while (appDb.bookDao.has(copy.path) || !copy.createNewFile())"))
-        assertTrue(associationSource.indexOf("copy.createNewFile()") <
-            associationSource.indexOf("copy.outputStream()", associationSource.indexOf("copy.createNewFile()")))
     }
 
     @Test

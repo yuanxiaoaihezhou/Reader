@@ -118,17 +118,19 @@ fun Book.getLocalUri(): Uri {
     if (!isLocal) {
         throw NoStackTraceException("不是本地书籍")
     }
-    var uri = localUriCache[bookUrl]
-    if (uri != null) {
-        return uri
+    localUriCache[bookUrl]?.let { return it }
+    LocalBook.getManagedBookUri(bookUrl, originName)?.let {
+        cacheLocalUri(it)
+        return it
     }
-    uri = if (bookUrl.isUri()) {
+    var uri: Uri = if (bookUrl.isUri()) {
         bookUrl.toUri()
     } else {
         Uri.fromFile(File(bookUrl))
     }
     //先检测uri是否有效,这个比较快
     uri.inputStream(appCtx).getOrNull()?.use {
+        uri = LocalBook.copyBookToManagedStorage(bookUrl, originName, uri)
         cacheLocalUri(uri)
     }?.let {
         return uri
@@ -147,8 +149,13 @@ fun Book.getLocalUri(): Uri {
         } else {
             val fileDoc = treeFileDoc.find(originName, 5, 100)
             if (fileDoc != null) {
-                cacheLocalUri(fileDoc.uri)
-                return fileDoc.uri
+                val managedUri = LocalBook.copyBookToManagedStorage(
+                    bookUrl,
+                    originName,
+                    fileDoc.uri,
+                )
+                cacheLocalUri(managedUri)
+                return managedUri
             }
         }
     }
@@ -163,8 +170,13 @@ fun Book.getLocalUri(): Uri {
         val treeFileDoc = FileDoc.fromUri(treeUri, true)
         val fileDoc = treeFileDoc.find(originName, 5, 100)
         if (fileDoc != null) {
-            cacheLocalUri(fileDoc.uri)
-            return fileDoc.uri
+            val managedUri = LocalBook.copyBookToManagedStorage(
+                bookUrl,
+                originName,
+                fileDoc.uri,
+            )
+            cacheLocalUri(managedUri)
+            return managedUri
         }
     }
 
@@ -174,6 +186,19 @@ fun Book.getLocalUri(): Uri {
 
 
 fun Book.getArchiveUri(): Uri? {
+    if (!isArchive) return null
+    val originArchive = origin
+        .takeIf { it.startsWith(BookType.localTag) }
+        ?.substringAfter("::")
+        ?.takeIf(String::isNotBlank)
+        ?.let(Uri::parse)
+        ?.let { FileDoc.fromUri(it, false) }
+    if (originArchive?.exists() == true) return originArchive.uri
+    val managedBooks = FileDoc.fromUri(
+        Uri.fromFile(File(appCtx.filesDir, "books")),
+        true,
+    )
+    managedBooks.find(archiveName)?.let { return it.uri }
     val defaultBookDir = AppConfig.defaultBookTreeUri
     return if (isArchive && !defaultBookDir.isNullOrBlank()) {
         FileDoc.fromUri(defaultBookDir.toUri(), true)
