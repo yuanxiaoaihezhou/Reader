@@ -15,6 +15,7 @@ import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.remote.RemoteBook
 import io.legado.app.model.remote.RemoteBookWebDav
 import io.legado.app.utils.AlphanumComparator
+import io.legado.app.utils.FileDoc
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -137,11 +138,15 @@ class RemoteBookViewModel(application: Application) : BaseViewModel(application)
                 ?: throw NoStackTraceException("没有配置webDav")
             remoteBooks.forEach { remoteBook ->
                 val downloadBookUri = bookWebDav.downloadRemoteBook(remoteBook)
-                LocalBook.importFiles(downloadBookUri).forEach { book ->
-                    book.origin = BookType.webDavTag + CustomUrl(remoteBook.path)
-                        .putAttribute("serverID", bookWebDav.serverID)
-                        .toString()
-                    book.save()
+                try {
+                    LocalBook.importFiles(downloadBookUri).forEach { book ->
+                        book.origin = BookType.webDavTag + CustomUrl(remoteBook.path)
+                            .putAttribute("serverID", bookWebDav.serverID)
+                            .toString()
+                        book.save()
+                    }
+                } finally {
+                    FileDoc.fromUri(downloadBookUri, false).delete()
                 }
                 remoteBook.isOnBookShelf = true
             }

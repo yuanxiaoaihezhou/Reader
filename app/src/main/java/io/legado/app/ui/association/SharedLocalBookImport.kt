@@ -1,7 +1,6 @@
 package io.legado.app.ui.association
 
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import io.legado.app.R
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.appDb
@@ -9,8 +8,6 @@ import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.import.local.ImportBook
 import io.legado.app.utils.ArchiveUtils
 import io.legado.app.utils.FileDoc
-import io.legado.app.utils.FileUtils
-import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.openInputStream
 import splitties.init.appCtx
 import java.io.File
@@ -49,39 +46,4 @@ internal fun previewSharedLocalBooks(files: List<File>): List<ImportBook> {
         }
         ImportBook(doc, false, book)
     }
-}
-
-/** Never overwrite a destination or retain the sender's temporary URI as the book. */
-internal fun copySharedLocalBook(file: FileDoc, directory: Uri): Uri {
-    val name = File(file.name).name
-    fun candidate(suffix: Int) = if (suffix == 1) name
-        else "${name.substringBeforeLast('.')} ($suffix).${name.substringAfterLast('.')}"
-    if (directory.isContentScheme()) {
-        val tree = checkNotNull(DocumentFile.fromTreeUri(appCtx, directory))
-        var suffix = 1
-        while (tree.findFile(candidate(suffix)) != null ||
-            appDb.bookDao.getBookByFileName(candidate(suffix)) != null) suffix++
-        val copy = checkNotNull(tree.createFile(FileUtils.getMimeType(name), candidate(suffix)))
-        try {
-            file.openInputStream().getOrThrow().use { input ->
-                checkNotNull(appCtx.contentResolver.openOutputStream(copy.uri)).use(input::copyTo)
-            }
-        } catch (error: Throwable) {
-            copy.delete()
-            throw error
-        }
-        return copy.uri
-    }
-    val tree = File(checkNotNull(directory.path))
-    check(tree.isDirectory || tree.mkdirs())
-    var suffix = 1
-    var copy = File(tree, candidate(suffix))
-    while (appDb.bookDao.has(copy.path) || !copy.createNewFile()) copy = File(tree, candidate(++suffix))
-    try {
-        file.openInputStream().getOrThrow().use { input -> copy.outputStream().use(input::copyTo) }
-    } catch (error: Throwable) {
-        copy.delete()
-        throw error
-    }
-    return Uri.fromFile(copy)
 }

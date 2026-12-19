@@ -305,10 +305,10 @@ internal object LanBackupTransfer {
         backupRoot: File,
         includeBackgrounds: Boolean,
     ) {
-        val directoryNames = if (includeBackgrounds) {
-            backupMediaDirectoryNames
-        } else {
-            listOf("covers", readRecordCoverDirectory)
+        val directoryNames = buildList {
+            add("covers")
+            add(readRecordCoverDirectory)
+            if (includeBackgrounds) add("bg")
         }
         val requiredBytes = requiredRestoreMediaBytes(
             backupRoot,
@@ -319,6 +319,20 @@ internal object LanBackupTransfer {
             context.externalFiles.usableSpace >=
                 Math.addExact(requiredBytes, MIN_FREE_SPACE_BYTES)
         ) { "媒体恢复空间不足" }
+        val incomingBooks = File(backupRoot, "books")
+        if (!BackupConfig.ignoreLocalBook && incomingBooks.isDirectory &&
+            incomingBooks.walkTopDown().any(File::isFile)
+        ) {
+            val requiredBookBytes = requiredRestoreMediaBytes(
+                backupRoot,
+                context.filesDir,
+                listOf("books"),
+            )
+            require(
+                context.filesDir.usableSpace >=
+                    Math.addExact(requiredBookBytes, MIN_FREE_SPACE_BYTES)
+            ) { "本地书籍恢复空间不足" }
+        }
     }
 
     private suspend fun download(descriptor: LanBackupDescriptor, output: File) {

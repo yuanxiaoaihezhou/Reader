@@ -141,6 +141,60 @@ class BackupMediaTest {
     }
 
     @Test
+    fun `bookshelf backups include private book files and restore without deleting other books`() =
+        withTempDirectory { root ->
+            val externalRoot = root.resolve("external")
+            val privateRoot = root.resolve("private")
+            val backupRoot = root.resolve("backup").apply { mkdirs() }
+            privateRoot.resolve("books/identity/book.epub").apply {
+                parentFile?.mkdirs()
+                writeText("book data")
+            }
+
+            val staged = prepareBackupMediaDirectories(
+                externalRoot,
+                backupRoot,
+                emptyList(),
+                localBooksRoot = privateRoot.resolve("books"),
+                includeLocalBooks = true,
+            )
+            assertTrue(staged.any { it.name == "books" })
+            assertEquals(
+                18L,
+                requiredRestoreMediaBytes(backupRoot, privateRoot, listOf("books")),
+            )
+
+            privateRoot.resolve("books/other/keep.txt").apply {
+                parentFile?.mkdirs()
+                writeText("keep")
+            }
+            restoreBackupMediaDirectory(backupRoot, privateRoot, "books").getOrThrow()
+            assertEquals("book data", privateRoot.resolve("books/identity/book.epub").readText())
+            assertEquals("keep", privateRoot.resolve("books/other/keep.txt").readText())
+        }
+
+    @Test
+    fun `bookshelf backup does not retain stale staged books`() = withTempDirectory { root ->
+        val externalRoot = root.resolve("external")
+        val privateRoot = root.resolve("private/books").apply { mkdirs() }
+        val backupRoot = root.resolve("backup").apply { mkdirs() }
+        backupRoot.resolve("books/stale.txt").apply {
+            parentFile?.mkdirs()
+            writeText("stale")
+        }
+
+        prepareBackupMediaDirectories(
+            externalRoot,
+            backupRoot,
+            emptyList(),
+            localBooksRoot = privateRoot,
+            includeLocalBooks = true,
+        )
+
+        assertFalse(backupRoot.resolve("books/stale.txt").exists())
+    }
+
+    @Test
     fun coverCategoriesArePreparedIndependently() = withTempDirectory { root ->
         val externalRoot = root.resolve("external")
         val backupRoot = root.resolve("backup").apply { mkdirs() }

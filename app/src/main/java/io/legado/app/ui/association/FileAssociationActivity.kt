@@ -1,7 +1,6 @@
 package io.legado.app.ui.association
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
@@ -10,12 +9,10 @@ import androidx.fragment.app.DialogFragment
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.databinding.ActivityTranslucenceBinding
-import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.permission.Permissions
 import io.legado.app.lib.permission.PermissionsCompat
 import io.legado.app.ui.autoTask.ImportAutoTaskDialog
-import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.utils.buildMainHandler
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.showDialogFragment
@@ -24,15 +21,10 @@ import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import splitties.init.appCtx
-import java.io.File
 
 class FileAssociationActivity :
     VMBaseActivity<ActivityTranslucenceBinding, FileAssociationViewModel>() {
 
-    private val localBookTreeSelect = registerForActivityResult(HandleFileContract()) {
-        it.uri?.let { directory -> AppConfig.defaultBookTreeUri = directory.toString() }
-        viewModel.selectLocalBookDirectory(it.uri)
-    }
     override val binding by viewBinding(ActivityTranslucenceBinding::inflate)
 
     override val viewModel by viewModels<FileAssociationViewModel>()
@@ -48,9 +40,6 @@ class FileAssociationActivity :
             if (supportFragmentManager.findFragmentByTag("sharedLocalBooks") == null) {
                 ImportLocalBookDialog().show(supportFragmentManager, "sharedLocalBooks")
             }
-        }
-        viewModel.localBookDestination.observe(this) { requested ->
-            if (requested && !viewModel.choosingLocalBookDirectory) chooseBookDirectory()
         }
         viewModel.importingLocalBooks.observe(this) { importing ->
             if (viewModel.localBookBatch.value.isNullOrEmpty()) {
@@ -186,33 +175,6 @@ class FileAssociationActivity :
         }
     }
 
-    private fun privateBookDirectory(): Uri = Uri.fromFile(File(filesDir, "books"))
-
-    private fun chooseBookDirectory() {
-        val configured = AppConfig.defaultBookTreeUri
-        if (!configured.isNullOrBlank() && viewModel.importAfterDirectorySelection) {
-            viewModel.selectLocalBookDirectory(Uri.parse(configured))
-            return
-        }
-        binding.rotateLoading.gone()
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.select_book_folder)
-            .setMessage(getString(R.string.shared_local_books_storage) +
-                if (viewModel.importAfterDirectorySelection) "" else "\n\n${configured ?: privateBookDirectory().path}")
-            .setPositiveButton(R.string.select_folder) { _, _ ->
-                viewModel.choosingLocalBookDirectory = true
-                localBookTreeSelect.launch {
-                    title = getString(R.string.select_book_folder)
-                    mode = HandleFileContract.DIR_SYS
-                }
-            }
-            .setNegativeButton(R.string.shared_local_books_private) { _, _ ->
-                AppConfig.defaultBookTreeUri = privateBookDirectory().toString()
-                viewModel.selectLocalBookDirectory(privateBookDirectory())
-            }
-            .setOnCancelListener { viewModel.selectLocalBookDirectory(null) }
-            .show()
-    }
 }
 
 internal fun isSupportedSharedImportMimeType(mimeType: String?): Boolean =

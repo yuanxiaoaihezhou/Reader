@@ -83,7 +83,8 @@ class ImportBookPathMigrationTest {
         assertTrue(startRead.contains("appDb.bookDao.getBook(filePath)"))
         assertTrue(startRead.contains("appDb.bookDao.getBookByFileName(fileDoc.name)"))
         assertTrue(startRead.contains("book.removeLocalUriCache()"))
-        assertTrue(startRead.contains("book.cacheLocalUri(fileDoc.uri)"))
+        assertTrue(startRead.contains("LocalBook.copyBookToManagedStorage("))
+        assertTrue(startRead.contains("book.cacheLocalUri("))
         assertFalse(startRead.contains("book.bookUrl = filePath"))
         assertFalse(startRead.contains("appDb.bookDao.replace("))
         assertFalse(startRead.contains("BookHelp.updateCacheFolder("))
@@ -96,7 +97,7 @@ class ImportBookPathMigrationTest {
         )
         assertTrue(
             startRead.indexOf("book.removeLocalUriCache()") <
-                    startRead.indexOf("book.cacheLocalUri(fileDoc.uri)")
+                    startRead.indexOf("LocalBook.copyBookToManagedStorage(")
         )
     }
 
@@ -235,10 +236,8 @@ class ImportBookPathMigrationTest {
             .substringBefore("fun Book.getArchiveUri(): Uri?")
         assertFalse(extensions.contains("bookUrl = fileDoc.toString()"))
         assertFalse(extensions.contains("save()"))
-        assertEquals(
-            2,
-            Regex("cacheLocalUri\\(fileDoc\\.uri\\)").findAll(extensions).count()
-        )
+        assertTrue(extensions.contains("LocalBook.getManagedBookUri(bookUrl, originName)"))
+        assertTrue(extensions.contains("LocalBook.copyBookToManagedStorage("))
 
         val localBook = readProjectFile(
             "src/main/java/io/legado/app/model/localBook/LocalBook.kt"
@@ -322,7 +321,8 @@ class ImportBookPathMigrationTest {
             .substringBefore("override fun onCreate")
         assertTrue(readActivity.contains("AppConfig.importBookPath = uri.toString()"))
         assertTrue(readActivity.contains("LocalBook.withParserCacheInvalidated(book)"))
-        assertTrue(readActivity.contains("book.cacheLocalUri(doc.uri)"))
+        assertTrue(readActivity.contains("LocalBook.copyBookToManagedStorage("))
+        assertTrue(readActivity.contains("book.cacheLocalUri("))
         assertFalse(readActivity.contains("book.bookUrl ="))
         assertFalse(readActivity.contains("book.save()"))
     }

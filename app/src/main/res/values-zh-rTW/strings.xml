@@ -1021,8 +1021,8 @@
     <string name="expand_text_menu">展開文字選擇選單</string>
     <string name="search_content_size">搜尋結果</string>
     <string name="search_content_empty">搜索内容为空，检查净化/简繁设置</string>
-    <string name="book_tree_uri_t">書籍儲存位置</string>
-    <string name="book_tree_uri_s">從其它應用程式打開的書籍儲存位置</string>
+    <string name="book_tree_uri_t">舊版書籍目錄</string>
+    <string name="book_tree_uri_s">用於尋找舊版書籍；開啟時會複製到應用程式私有目錄。</string>
     <string name="select_book_folder">選擇儲存書籍的資料夾</string>
     <string name="user_agent">使用者代理</string>
     <string name="bg_alpha">背景透明度</string>

@@ -104,7 +104,13 @@ abstract class BaseReadBookActivity :
                 FileDoc.fromUri(uri, true).find(book.originName)?.let { doc ->
                     AppConfig.importBookPath = uri.toString()
                     LocalBook.withParserCacheInvalidated(book) {
-                        book.cacheLocalUri(doc.uri)
+                        book.cacheLocalUri(
+                            LocalBook.copyBookToManagedStorage(
+                                book.bookUrl,
+                                book.originName,
+                                doc.uri,
+                            )
+                        )
                     }
                     viewModel.loadChapterList(book)
                 } ?: ReadBook.upMsg("找不到文件")

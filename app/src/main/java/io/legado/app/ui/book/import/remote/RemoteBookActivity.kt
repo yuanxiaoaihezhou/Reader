@@ -50,10 +50,6 @@ class RemoteBookActivity : BaseImportBookActivity<RemoteBookViewModel>(),
             }
         }
         lifecycleScope.launch {
-            if (!setBookStorage()) {
-                finish()
-                return@launch
-            }
             initView()
             initEvent()
             launch {
@@ -228,9 +224,13 @@ class RemoteBookActivity : BaseImportBookActivity<RemoteBookViewModel>(),
                 startReadBook(it)
             }
         } else {
-            AppConfig.defaultBookTreeUri ?: return
-            val downloadArchiveFileDoc = FileDoc.fromUri(Uri.parse(AppConfig.defaultBookTreeUri), true)
-                .find(downloadFileName)
+            val privateBookDirectory = File(filesDir, "books")
+            val downloadArchiveFileDoc = FileDoc.fromUri(
+                Uri.fromFile(privateBookDirectory),
+                true,
+            ).find(downloadFileName) ?: AppConfig.defaultBookTreeUri?.let {
+                FileDoc.fromUri(Uri.parse(it), true).find(downloadFileName)
+            }
             if (downloadArchiveFileDoc == null) {
                 showRemoteBookDownloadAlert(remoteBook) {
                     startRead(remoteBook)

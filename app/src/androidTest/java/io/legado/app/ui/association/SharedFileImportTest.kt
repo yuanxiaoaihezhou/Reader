@@ -12,21 +12,16 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.SystemClock
 import android.os.Bundle
-import android.os.Build
-import android.os.Environment
 import android.view.View
 import androidx.core.content.FileProvider
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.Espresso.openActionBarOverflowOrOptionsMenu
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.RootMatchers.isPlatformPopup
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.hasSibling
@@ -51,6 +46,7 @@ import io.legado.app.data.entities.ReplaceRule
 import io.legado.app.data.entities.TxtTocRule
 import io.legado.app.data.entities.rule.SearchRule
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.getLocalUri
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
@@ -59,8 +55,6 @@ import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.read.ReadBookActivity
 import io.legado.app.ui.book.import.local.ImportBookActivity
-import io.legado.app.ui.file.HandleFileActivity
-import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.utils.GSON
 import io.legado.app.utils.defaultSharedPreferences
 import kotlinx.coroutines.runBlocking
@@ -364,9 +358,9 @@ class SharedFileImportTest {
             val expected = file.readBytes()
             launchShare(file, mime).use { scenario ->
                 confirmLocalPreview(scenario)
-                val copied = File(directory, "books/${file.name}")
-                await { copied.isFile && appDb.bookDao.has(copied.path) }
-                val book = appDb.bookDao.getBook(copied.path)!!
+                await { appDb.bookDao.getBookByFileName(file.name) != null }
+                val book = appDb.bookDao.getBookByFileName(file.name)!!
+                val copied = File(checkNotNull(book.getLocalUri().path))
                 books.add(book)
                 assertArrayEquals(expected, copied.readBytes())
                 assertTrue(file.delete())
@@ -387,122 +381,68 @@ class SharedFileImportTest {
         }
         launchShare(archive, "application/zip").use { scenario ->
             confirmLocalPreview(scenario)
-            val path = File(directory, "books/archive-$id.txt").path
-            await { appDb.bookDao.has(path) }
-            val book = appDb.bookDao.getBook(path)!!
+            await { appDb.bookDao.getBookByFileName("archive-$id.txt") != null }
+            val book = appDb.bookDao.getBookByFileName("archive-$id.txt")!!
+            val copied = File(checkNotNull(book.getLocalUri().path))
             openReader(book)
             books.add(book)
             awaitReader(book)
             val renderedPages = ReadBook.curTextChapter!!.pages.map { it.text }
             screenshot("share-reader-zip")
-            assertEquals(chapter, File(path).readText())
+            assertEquals(chapter, copied.readText())
             assertTrue("Expected archive text <$chapter>; rendered pages: $renderedPages",
                 renderedPages.any { it.contains(chapter) })
             closeReaders()
         }
     }
 
-    @Test(timeout = 120_000) fun firstSharedBookRetainsItsSelectedBatchAcrossRecreationAndTheFolderResult() {
+    @Test(timeout = 120_000) fun firstSharedBookRetainsItsSelectedBatchAndImportsPrivatelyAfterRecreation() {
         prefs.edit().remove(PreferKey.defaultBookTreeUri).commit()
         val file = File(directory, "first-share-$id.txt").apply { writeText("FIRST_SHARED_STREAM $id\n".repeat(15)) }
-        val folderRequests = AtomicInteger()
-        val monitor = object : Instrumentation.ActivityMonitor() {
-            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
-                if (intent.component?.className != HandleFileActivity::class.java.name) return null
-                assertEquals(HandleFileContract.DIR_SYS, intent.getIntExtra("mode", -1))
-                folderRequests.incrementAndGet()
-                val activity = listOf(Stage.CREATED, Stage.STARTED, Stage.RESUMED)
-                    .flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
-                    .filterIsInstance<FileAssociationActivity>().single()
-                val model = ViewModelProvider(activity)[FileAssociationViewModel::class.java]
-                assertEquals(1, model.pendingLocalBooks.size)
-                assertTrue(model.choosingLocalBookDirectory)
-                assertNotNull(activity.supportFragmentManager.findFragmentByTag("sharedLocalBooks"))
-                return Instrumentation.ActivityResult(Activity.RESULT_OK,
-                    Intent().setData(Uri.fromFile(File(directory, "books"))))
+        launchShare(file, "text/plain").use { scenario ->
+            awaitLocalPreview(scenario)
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                assertEquals(1, activity.supportFragmentManager.fragments.filterIsInstance<ImportLocalBookDialog>().size)
             }
+            awaitLocalPreview(scenario)
+            confirmLocalPreview(scenario)
+            await { appDb.bookDao.getBookByFileName(file.name) != null }
+            val book = appDb.bookDao.getBookByFileName(file.name)!!.also(books::add)
+            val copied = File(checkNotNull(book.getLocalUri().path))
+            assertTrue(copied.canonicalPath.startsWith(
+                File(context.filesDir, "books").canonicalPath + File.separator
+            ))
+            assertEquals(file.readText(), copied.readText())
+            assertTrue(file.isFile)
+            openReader(book)
+            awaitReader(book)
+            assertTrue(ReadBook.curTextChapter!!.pages.any { it.text.contains("FIRST_SHARED_STREAM") })
+            closeReaders()
         }
-        instrumentation.addMonitor(monitor)
-        try {
-            launchShare(file, "text/plain").use { scenario ->
-                awaitLocalPreview(scenario)
-                assertEquals(0, folderRequests.get())
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    assertEquals(1, activity.supportFragmentManager.fragments.filterIsInstance<ImportLocalBookDialog>().size)
-                }
-                awaitLocalPreview(scenario)
-                confirmLocalPreview(scenario)
-                onView(withText(R.string.shared_local_books_storage)).inRoot(isDialog()).check(matches(isDisplayed()))
-                screenshot("share-local-folder-after-confirmation")
-                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
-                val copied = File(directory, "books/${file.name}")
-                await { copied.exists() && appDb.bookDao.has(copied.path) }
-                val book = appDb.bookDao.getBook(copied.path)!!
-                books.add(book)
-                assertEquals(1, folderRequests.get())
-                assertEquals(file.readText(), copied.readText())
-                openReader(book)
-                awaitReader(book)
-                assertTrue(ReadBook.curTextChapter!!.pages.any { it.text.contains("FIRST_SHARED_STREAM") })
-                closeReaders()
-            }
-        } finally { instrumentation.removeMonitor(monitor) }
     }
 
-    @Test(timeout = 120_000) fun saveFolderMenusUpdateTheSharedSettingWithoutMovingExistingBooks() {
+    @Test(timeout = 120_000) fun localImportsAlwaysUsePrivateStorageAndKeepTheSource() {
         AppConfig.importBookPath = directory.path
-        val oldFile = File(directory, "books/old-menu-$id.txt").apply { writeText("ORIGINAL MENU BOOK") }
-        val oldBook = LocalBook.importFile(Uri.fromFile(oldFile)).also(books::add)
-        val newDirectory = File(directory, "changed").apply { mkdirs() }
-        val finalDirectory = File(directory, "preview-changed").apply { mkdirs() }
-        var destination = newDirectory
-        val requests = AtomicInteger()
-        val monitor = object : Instrumentation.ActivityMonitor() {
-            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
-                if (intent.component?.className != HandleFileActivity::class.java.name) return null
-                assertEquals(HandleFileContract.DIR_SYS, intent.getIntExtra("mode", -1))
-                requests.incrementAndGet()
-                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(destination)))
-            }
+        val configuredLegacyFolder = File(directory, "legacy-books").apply { mkdirs() }
+        prefs.edit().putString(PreferKey.defaultBookTreeUri, configuredLegacyFolder.path).commit()
+        val source = File(directory, "shared-private-$id.txt").apply {
+            writeText("SHARED PRIVATE BOOK $id")
         }
-        instrumentation.addMonitor(monitor)
-        try {
-            ActivityScenario.launch<ImportBookActivity>(Intent(context, ImportBookActivity::class.java)).use {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                    onView(withText(R.string.tip_perm_request_storage)).inRoot(isDialog())
-                        .check(matches(isDisplayed()))
-                    // Declining the existing scan permission must still leave the save-folder menu usable.
-                    pressBack()
-                }
-                openActionBarOverflowOrOptionsMenu(context)
-                onView(withText(R.string.local_book_save_path)).inRoot(isPlatformPopup()).perform(click())
-                onView(withText(R.string.local_book_save_path)).inRoot(isDialog()).check(matches(isDisplayed()))
-                screenshot("local-import-save-folder-menu")
-                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
-                await { AppConfig.defaultBookTreeUri == Uri.fromFile(newDirectory).toString() }
-            }
-            destination = finalDirectory
-            val source = File(directory, "menu-share-$id.txt").apply { writeText("MENU SHARED BOOK") }
-            launchShare(source, "text/plain").use { scenario ->
-                awaitLocalPreview(scenario)
-                onView(withContentDescription(androidx.appcompat.R.string.abc_action_menu_overflow_description))
-                    .inRoot(isDialog()).perform(click())
-                onView(withText(R.string.local_book_save_path)).inRoot(isPlatformPopup()).perform(click())
-                screenshot("share-local-preview-save-folder-menu")
-                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
-                await { AppConfig.defaultBookTreeUri == Uri.fromFile(finalDirectory).toString() }
-                assertTrue(finalDirectory.listFiles()!!.isEmpty())
-                confirmLocalPreview(scenario)
-                val copy = File(finalDirectory, source.name)
-                await { appDb.bookDao.has(copy.path) }
-                books.add(appDb.bookDao.getBook(copy.path)!!)
-                assertArrayEquals(source.readBytes(), copy.readBytes())
-            }
-            assertEquals(2, requests.get())
-            assertEquals("ORIGINAL MENU BOOK", oldFile.readText())
-            assertEquals(oldBook, appDb.bookDao.getBook(oldBook.bookUrl))
-        } finally { instrumentation.removeMonitor(monitor) }
+        launchShare(source, "text/plain").use { scenario ->
+            awaitLocalPreview(scenario)
+            confirmLocalPreview(scenario)
+            await { appDb.bookDao.getBookByFileName(source.name) != null }
+            val book = appDb.bookDao.getBookByFileName(source.name)!!.also(books::add)
+            val localUri = book.getLocalUri()
+            val managedFile = File(checkNotNull(localUri.path))
+            assertTrue(managedFile.canonicalPath.startsWith(
+                File(context.filesDir, "books").canonicalPath + File.separator
+            ))
+            assertArrayEquals(source.readBytes(), managedFile.readBytes())
+            assertTrue(source.isFile)
+            assertEquals(configuredLegacyFolder.path, AppConfig.defaultBookTreeUri)
+        }
     }
 
     @Test(timeout = 120_000) fun baseDialogKeepsItsTagForQueuedDuplicateRequestsAndRecreation() {
@@ -594,23 +534,24 @@ class SharedFileImportTest {
             await { model.importedLocalBooks.value == true }
             assertEquals(previousBook, ReadBook.book?.bookUrl)
             selected.forEach { item ->
-                val book = appDb.bookDao.getBook(File(directory, "books/${item.file.name}").path)!!
+                val book = appDb.bookDao.getBookByFileName(item.file.name)!!
                 books.add(book)
                 assertEquals(item.preview!!.name, book.name)
                 assertArrayEquals(contents.entries.single { File(it.key).name == item.file.name }.value,
-                    File(book.bookUrl).readBytes())
+                    File(checkNotNull(book.getLocalUri().path)).readBytes())
                 if (item.file.name == pdfFile.name) {
                     assertEquals(LocalBook.getCoverPath(book), book.coverUrl)
                     acceptedCover = File(book.coverUrl!!)
-                    assertNotEquals(previewCover.path, acceptedCover.path)
+                    assertEquals(previewCover.path, acceptedCover.path)
                 }
             }
             assertFalse(appDb.bookDao.has(items[omitted].preview!!.name, items[omitted].preview!!.author))
-            assertFalse(File(directory, "books/${items[omitted].file.name}").exists())
+            assertFalse(appDb.bookDao.localBookFileNames.contains(items[omitted].file.name))
             assertArrayEquals(original, archive.readBytes())
             assertEquals(File(directory, "books").path, AppConfig.defaultBookTreeUri)
         }
-        await { !previewCover.exists() && !omittedCover.exists() }
+        await { !omittedCover.exists() }
+        assertTrue(previewCover.exists())
         assertArrayEquals(coverBytes, acceptedCover.readBytes())
         lateinit var cancelledCover: File
         launchShare(pdfFile, "application/pdf").use { scenario ->
@@ -666,7 +607,10 @@ class SharedFileImportTest {
                 val copy = appDb.bookDao.getBook(item.name, item.author)!!
                 books.add(copy)
                 assertNotEquals(existing.bookUrl, copy.bookUrl)
-                assertArrayEquals(originals[index].readBytes(), File(copy.bookUrl).readBytes())
+                assertArrayEquals(
+                    originals[index].readBytes(),
+                    File(checkNotNull(copy.getLocalUri().path)).readBytes(),
+                )
                 assertTrue(originals[index].isFile)
             }
             assertEquals("EXISTING BOOK", existingFile.readText())
@@ -739,72 +683,6 @@ class SharedFileImportTest {
         }
     }
 
-    @Test(timeout = 120_000) fun cancelledPathReturnsToPreviewAndExplicitDefaultIsSharedWithOpenWith() {
-        val privateDirectory = File(context.filesDir, "books")
-        val monitor = object : Instrumentation.ActivityMonitor() {
-            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? =
-                if (intent.component?.className == HandleFileActivity::class.java.name)
-                    Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null) else null
-        }
-        instrumentation.addMonitor(monitor)
-        try {
-            for (firstOpen in listOf(false, true)) for (choice in listOf("dismiss", "picker")) {
-                prefs.edit().remove(PreferKey.defaultBookTreeUri).commit()
-                // Exercise both directions: SHARE remembers the default for VIEW and vice versa.
-                for (round in 0..1) {
-                    val open = if (round == 0) firstOpen else !firstOpen
-                    val file = File(directory, "private-$firstOpen-$choice-$round-$id.txt").apply {
-                        writeText("PRIVATE COPY $choice $id\n".repeat(20))
-                    }
-                    val copy = File(privateDirectory, file.name)
-                    val scenario = if (open) {
-                        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(providerUri(file), "text/plain")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            .setComponent(ComponentName(context, FileAssociationActivity::class.java))
-                        ActivityScenario.launch<FileAssociationActivity>(intent)
-                    } else launchShare(file, "text/plain")
-                    scenario.use {
-                        if (!open) confirmLocalPreview(scenario)
-                        if (round == 0) {
-                            onView(withText(R.string.shared_local_books_storage)).inRoot(isDialog()).check(matches(isDisplayed()))
-                            if (open) scenario.onActivity {
-                                assertNull(it.supportFragmentManager.findFragmentByTag("sharedLocalBooks"))
-                            }
-                            if (choice == "dismiss") pressBack()
-                            else onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
-                            awaitLocalPreview(scenario)
-                            scenario.onActivity {
-                                val model = ViewModelProvider(it)[FileAssociationViewModel::class.java]
-                                assertFalse(model.localBookDestination.value == true)
-                                assertFalse(model.choosingLocalBookDirectory)
-                                assertFalse(model.importingLocalBooks.value == true)
-                            }
-                            assertFalse(copy.exists())
-                            assertFalse(appDb.bookDao.has(copy.path))
-                            assertNull(AppConfig.defaultBookTreeUri)
-                            scenario.recreate()
-                            confirmLocalPreview(scenario)
-                            onView(withText(R.string.shared_local_books_storage)).inRoot(isDialog()).check(matches(isDisplayed()))
-                            screenshot("share-local-explicit-path-$firstOpen-$choice")
-                            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
-                        }
-                        await { copy.isFile && appDb.bookDao.has(copy.path) }
-                        val book = appDb.bookDao.getBook(copy.path)!!.also(books::add)
-                        assertEquals(Uri.fromFile(privateDirectory).toString(), AppConfig.defaultBookTreeUri)
-                        assertArrayEquals(file.readBytes(), copy.readBytes())
-                        assertTrue(file.isFile)
-                        if (open) {
-                            awaitReader(book)
-                            assertTrue(ReadBook.curTextChapter!!.pages.any { it.text.contains("PRIVATE COPY $choice") })
-                            closeReaders()
-                        }
-                        assertTrue(copy.delete())
-                    }
-                }
-            }
-        } finally { instrumentation.removeMonitor(monitor) }
-    }
-
     private fun providerUri(file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileProvider", file)
 
@@ -825,7 +703,7 @@ class SharedFileImportTest {
                     val fragment = activity.supportFragmentManager.findFragmentByTag("sharedLocalBooks") as? DialogFragment
                     val recycler = fragment?.view?.findViewById<RecyclerView>(R.id.recycler_view)
                     state = "batch=${model.localBookBatch.value?.size}; selected=${model.selectedLocalBooks.size}; " +
-                        "pending=${model.pendingLocalBooks.size}; destination=${model.localBookDestination.value}; " +
+                        "pending=${model.pendingLocalBooks.size}; " +
                         "error=${model.errorLive.value}; fragments=${activity.supportFragmentManager.fragments.map { it.javaClass.simpleName to it.tag }}; " +
                         "view=${fragment?.view}; adapter=${recycler?.adapter}; count=${recycler?.adapter?.itemCount}; " +
                         "focus=${fragment?.dialog?.window?.decorView?.hasWindowFocus()}"
