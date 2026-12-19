@@ -118,15 +118,12 @@ fun Book.getLocalUri(): Uri {
     if (!isLocal) {
         throw NoStackTraceException("不是本地书籍")
     }
-    var uri = localUriCache[bookUrl]
-    if (uri != null) {
-        return uri
-    }
+    localUriCache[bookUrl]?.let { return it }
     LocalBook.getManagedBookUri(bookUrl, originName)?.let {
         cacheLocalUri(it)
         return it
     }
-    uri = if (bookUrl.isUri()) {
+    var uri: Uri = if (bookUrl.isUri()) {
         bookUrl.toUri()
     } else {
         Uri.fromFile(File(bookUrl))

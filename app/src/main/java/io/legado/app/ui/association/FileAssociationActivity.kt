@@ -1,6 +1,7 @@
 package io.legado.app.ui.association
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
