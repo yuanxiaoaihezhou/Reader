@@ -1,7 +1,6 @@
 package io.legado.app.ui.book.import.remote
 
 import android.app.Application
-import androidx.lifecycle.MutableLiveData
 import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.BookType
@@ -16,6 +15,7 @@ import io.legado.app.model.remote.RemoteBook
 import io.legado.app.model.remote.RemoteBookWebDav
 import io.legado.app.utils.AlphanumComparator
 import io.legado.app.utils.FileDoc
+import io.legado.app.utils.delete
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -28,7 +28,6 @@ class RemoteBookViewModel(application: Application) : BaseViewModel(application)
     var sortKey = RemoteBookSort.Default
     var sortAscending = false
     val dirList = arrayListOf<RemoteBook>()
-    val permissionDenialLiveData = MutableLiveData<Int>()
 
     var dataCallback: DataCallback? = null
 
@@ -153,9 +152,6 @@ class RemoteBookViewModel(application: Application) : BaseViewModel(application)
         }.onError {
             AppLog.put("导入出错\n${it.localizedMessage}", it)
             context.toastOnUi("导入出错\n${it.localizedMessage}")
-            if (it is SecurityException) {
-                permissionDenialLiveData.postValue(1)
-            }
         }.onFinally {
             finally.invoke()
         }
